@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>BASIM'S AI</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>✨</text></svg>">
+    
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- Marked.js for Markdown parsing -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    
+    <!-- DOMPurify for XSS-safe HTML rendering -->
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+    
+    <!-- Highlight.js for Code Highlighting -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="app-container" id="app">
+        <!-- Sidebar Backdrop for Mobile -->
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar">
+            <!-- Sidebar Header / Branding -->
+            <div class="sidebar-header">
+                <div class="brand">
+                    <div class="brand-icon">
+                        <i data-lucide="sparkles"></i>
+                    </div>
+                    <div class="brand-text">
+                        <span class="brand-title">BASIM'S AI</span>
+                        <span class="brand-badge" id="statusBadge" title="AI Gateway Status">Checking...</span>
+                    </div>
+                </div>
+                <button class="icon-btn sidebar-close-btn" id="sidebarCollapseBtn" title="Collapse sidebar">
+                    <i data-lucide="panel-left-close"></i>
+                </button>
+            </div>
+
+            <!-- New Chat Button -->
+            <div class="sidebar-actions">
+                <button class="btn btn-primary new-chat-btn" id="newChatBtn">
+                    <i data-lucide="plus"></i>
+                    <span>New Chat</span>
+                    <span class="kbd-shortcut" title="Shortcut">⌘K</span>
+                </button>
+            </div>
+
+            <!-- Conversation Search / Filter -->
+            <div class="sidebar-search">
+                <i data-lucide="search" class="search-icon"></i>
+                <input type="text" id="conversationSearchInput" placeholder="Search chats..." aria-label="Search chats">
+            </div>
+
+            <!-- Chat History List -->
+            <div class="sidebar-history-container">
+                <div class="history-label">Recent Conversations</div>
+                <ul class="conversation-list" id="conversationList">
+                    <!-- Conversations populated dynamically via JS -->
+                </ul>
+                <div class="history-empty" id="historyEmpty" style="display: none;">
+                    <i data-lucide="message-square-dashed"></i>
+                    <p>No conversations yet</p>
+                </div>
+            </div>
+
+            <!-- Sidebar Footer -->
+            <div class="sidebar-footer">
+                <button class="footer-btn" id="settingsBtn" title="Open Settings">
+                    <i data-lucide="settings"></i>
+                    <span>Settings & Gateway</span>
+                </button>
+                <div class="user-profile-badge">
+                    <div class="avatar-sm">B</div>
+                    <div class="user-info">
+                        <span class="user-name">Basim's Workspace</span>
+                        <span class="user-sub" id="currentModelLabel">Model: -</span>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <!-- Top Navigation Bar -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" title="Open menu">
+                        <i data-lucide="menu"></i>
+                    </button>
+                    <button class="icon-btn sidebar-expand-btn" id="sidebarExpandBtn" title="Expand sidebar" style="display: none;">
+                        <i data-lucide="panel-left-open"></i>
+                    </button>
+                    <div class="conversation-title-container">
+                        <h1 class="conversation-title" id="currentConversationTitle">New Chat</h1>
+                        <button class="icon-btn icon-btn-sm edit-title-btn" id="editTitleBtn" title="Rename chat">
+                            <i data-lucide="pencil"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="topbar-right">
+                    <div class="gateway-indicator" id="gatewayIndicator" title="Click to open settings">
+                        <span class="indicator-dot"></span>
+                        <span class="indicator-text" id="gatewayStatusText">FreeLLMAPI</span>
+                    </div>
+                    <button class="icon-btn" id="topbarNewChatBtn" title="New Chat">
+                        <i data-lucide="square-pen"></i>
+                    </button>
+                    <button class="icon-btn" id="topbarSettingsBtn" title="Settings">
+                        <i data-lucide="sliders-horizontal"></i>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Chat Scroll Area -->
+            <div class="chat-viewport" id="chatViewport">
+                <!-- Welcome Screen (Visible on empty conversation) -->
+                <section class="welcome-screen" id="welcomeScreen">
+                    <div class="welcome-emblem">
+                        <div class="emblem-inner">
+                            <i data-lucide="sparkles"></i>
+                        </div>
+                    </div>
+                    <h2 class="welcome-title">Hello, I'm <span class="brand-gradient">BASIM'S AI</span>.</h2>
+                    <p class="welcome-subtitle">What would you like to explore today?</p>
+
+                    <!-- Suggested Prompts Grid -->
+                    <div class="suggestions-grid">
+                        <button class="suggestion-card" data-prompt="Explain quantum computing in simple terms for a beginner">
+                            <div class="card-icon"><i data-lucide="lightbulb"></i></div>
+                            <div class="card-body">
+                                <div class="card-title">Explain a concept</div>
+                                <div class="card-desc">"Explain quantum computing in simple terms"</div>
+                            </div>
+                        </button>
+
+                        <button class="suggestion-card" data-prompt="Write a Python script to fetch, parse, and summarize an RSS feed">
+                            <div class="card-icon"><i data-lucide="code-2"></i></div>
+                            <div class="card-body">
+                                <div class="card-title">Write clean code</div>
+                                <div class="card-desc">"Write a Python script to parse an RSS feed"</div>
+                            </div>
+                        </button>
+
+                        <button class="suggestion-card" data-prompt="Draft a polite and concise email requesting feedback on a completed project">
+                            <div class="card-icon"><i data-lucide="pen-tool"></i></div>
+                            <div class="card-body">
+                                <div class="card-title">Draft content</div>
+                                <div class="card-desc">"Draft a polite email asking for project feedback"</div>
+                            </div>
+                        </button>
+
+                        <button class="suggestion-card" data-prompt="Brainstorm 5 innovative startup ideas for 2026 leveraging AI and automation">
+                            <div class="card-icon"><i data-lucide="rocket"></i></div>
+                            <div class="card-body">
+                                <div class="card-title">Brainstorm ideas</div>
+                                <div class="card-desc">"Brainstorm 5 innovative startup ideas for 2026"</div>
+                            </div>
+                        </button>
+                    </div>
+
+                    <!-- Setup Banner (Shown if API is not yet configured) -->
+                    <div class="setup-callout" id="setupCallout" style="display: none;">
+                        <div class="callout-icon"><i data-lucide="info"></i></div>
+                        <div class="callout-content">
+                            <h4>Connect your FreeLLMAPI Gateway</h4>
+                            <p>Configure your OpenAI-compatible gateway URL and API key to enable live AI responses.</p>
+                        </div>
+                        <button class="btn btn-sm btn-accent" id="calloutConfigureBtn">Configure Now</button>
+                    </div>
+                </section>
+
+                <!-- Messages Stream Container -->
+                <div class="messages-container" id="messagesContainer" style="display: none;">
+                    <!-- Message items dynamically injected here -->
+                </div>
+
+                <!-- Floating Scroll to Bottom Button -->
+                <button class="scroll-bottom-btn" id="scrollBottomBtn" title="Scroll to latest">
+                    <i data-lucide="arrow-down"></i>
+                </button>
+            </div>
+
+            <!-- Bottom Chat Input Area -->
+            <footer class="chat-input-section">
+                <div class="input-card">
+                    <div class="input-wrapper">
+                        <textarea 
+                            id="messageTextarea" 
+                            class="message-textarea" 
+                            placeholder="Message BASIM'S AI..." 
+                            rows="1"
+                            aria-label="Message input"
+                        ></textarea>
+                        
+                        <div class="input-actions">
+                            <button class="btn-send" id="sendBtn" title="Send message" disabled>
+                                <i data-lucide="arrow-up" id="sendIcon"></i>
+                            </button>
+                            <button class="btn-stop" id="stopBtn" title="Stop generation" style="display: none;">
+                                <i data-lucide="square"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div class="input-footnote">
+                    <span>BASIM'S AI can make mistakes. Verify important information.</span>
+                </div>
+            </footer>
+        </main>
+    </div>
+
+    <!-- ============================================================= -->
+    <!-- Settings Modal -->
+    <!-- ============================================================= -->
+    <div class="modal-overlay" id="settingsModal" style="display: none;">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <div class="modal-icon"><i data-lucide="cpu"></i></div>
+                    <h3>AI Gateway Settings</h3>
+                </div>
+                <button class="icon-btn modal-close-btn" id="closeSettingsBtn" title="Close">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+            
+            <form id="settingsForm" class="modal-body">
+                <div class="info-alert">
+                    <i data-lucide="shield-check"></i>
+                    <span>Connect your <strong>FreeLLMAPI</strong> or any OpenAI-compatible API gateway. Credentials are stored securely on the backend.</span>
+                </div>
+
+                <div class="form-group">
+                    <label for="settingBaseUrl">Gateway Base URL</label>
+                    <div class="input-group">
+                        <input type="text" id="settingBaseUrl" name="base_url" placeholder="https://api.freellmapi.com/v1" required>
+                    </div>
+                    <small class="form-hint">E.g., <code>https://api.freellmapi.com/v1</code> or your custom OpenAI-compatible proxy.</small>
+                </div>
+
+                <div class="form-group">
+                    <label for="settingApiKey">API Key</label>
+                    <div class="input-password-wrapper">
+                        <input type="password" id="settingApiKey" name="api_key" placeholder="Enter API key or leave blank to keep existing">
+                        <button type="button" class="toggle-password-btn" id="toggleApiKeyVisibility" title="Toggle visibility">
+                            <i data-lucide="eye" id="apiKeyEyeIcon"></i>
+                        </button>
+                    </div>
+                    <small class="form-hint" id="apiKeyStatusHint">API key is not configured yet.</small>
+                </div>
+
+                <div class="form-group">
+                    <label for="settingModel">Model Name</label>
+                    <div class="input-group">
+                        <input type="text" id="settingModel" name="model" placeholder="gpt-4o-mini, deepseek-chat, gemini-1.5-flash..." required>
+                    </div>
+                    <small class="form-hint">Specifies the exact model identifier supported by your gateway.</small>
+                </div>
+
+                <div class="form-group">
+                    <label for="settingSystemPrompt">System Prompt (Assistant Persona)</label>
+                    <textarea id="settingSystemPrompt" name="system_prompt" rows="3" placeholder="Define how BASIM'S AI should behave..."></textarea>
+                </div>
+
+                <!-- Test Connection Feedback Box -->
+                <div class="test-feedback-box" id="testFeedbackBox" style="display: none;"></div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="testConnectionBtn">
+                        <i data-lucide="zap"></i>
+                        <span>Test Gateway</span>
+                    </button>
+                    <div class="modal-footer-right">
+                        <button type="button" class="btn btn-secondary" id="cancelSettingsBtn">Cancel</button>
+                        <button type="submit" class="btn btn-primary" id="saveSettingsBtn">
+                            <i data-lucide="check"></i>
+                            <span>Save Settings</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Rename Conversation Modal -->
+    <div class="modal-overlay" id="renameModal" style="display: none;">
+        <div class="modal-dialog modal-dialog-sm">
+            <div class="modal-header">
+                <h3>Rename Conversation</h3>
+                <button class="icon-btn modal-close-btn" id="closeRenameBtn" title="Close"><i data-lucide="x"></i></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="renameTitleInput">Conversation Title</label>
+                    <input type="text" id="renameTitleInput" class="form-control" maxlength="60" required>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="cancelRenameBtn">Cancel</button>
+                <button type="button" class="btn btn-primary" id="confirmRenameBtn">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete Confirmation Modal -->
+    <div class="modal-overlay" id="deleteModal" style="display: none;">
+        <div class="modal-dialog modal-dialog-sm">
+            <div class="modal-header">
+                <h3>Delete Conversation</h3>
+                <button class="icon-btn modal-close-btn" id="closeDeleteBtn" title="Close"><i data-lucide="x"></i></button>
+            </div>
+            <div class="modal-body">
+                <p>Are you sure you want to delete <strong id="deleteConvTitle">this conversation</strong>? This action cannot be undone.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="cancelDeleteBtn">Cancel</button>
+                <button type="button" class="btn btn-danger" id="confirmDeleteBtn">Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <!-- Application JavaScript -->
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

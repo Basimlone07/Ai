@@ -1,0 +1,41 @@
+# Environment & Secrets (Crucial: never commit real API keys or credentials)
+.env
+.env.*
+.env.local
+!.env.example
+
+# Python Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python bytecode, cache, and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+
+# SQLite Databases & transient files
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+basims_ai.db
+
+# OS metadata
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+
+# IDE, Editor & Workspace settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
