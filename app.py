@@ -26,11 +26,47 @@ logger = logging.getLogger("basims_ai")
 # Initialize Flask app
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", os.urandom(24).hex())
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+if os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production":
+    app.config["SESSION_COOKIE_SECURE"] = True
 
 # Initialize SQLite database on startup
 with app.app_context():
     database.init_db()
     logger.info("Database initialized successfully.")
+
+
+@app.after_request
+def apply_security_headers(response):
+    """Adds security headers to all HTTP responses."""
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+@app.route("/health", methods=["GET"])
+def health_check():
+    """Health check endpoint for Render and uptime monitors."""
+    db_healthy = True
+    db_detail = "connected"
+    try:
+        with database.get_db_connection() as conn:
+            conn.execute("SELECT 1;").fetchone()
+    except Exception as err:
+        db_healthy = False
+        db_detail = str(err)
+
+    config = ai_service.get_ai_config()
+    status_code = 200 if db_healthy else 503
+    return jsonify({
+        "status": "healthy" if db_healthy else "degraded",
+        "database": db_detail,
+        "database_path": database.get_database_path(),
+        "ai_gateway_configured": config.get("is_configured", False),
+        "model": config.get("model") or "unconfigured"
+    }), status_code
 
 
 @app.route("/")
@@ -306,7 +342,11 @@ def chat():
                 }
                 yield f"data: {json.dumps(error_event)}\n\n"
 
-        return Response(stream_with_context(generate_sse()), mimetype="text/event-stream")
+        sse_response = Response(stream_with_context(generate_sse()), mimetype="text/event-stream")
+        sse_response.headers["Cache-Control"] = "no-cache, no-transform"
+        sse_response.headers["X-Accel-Buffering"] = "no"
+        sse_response.headers["Connection"] = "keep-alive"
+        return sse_response
 
     # Non-streaming fallback
     else:
@@ -332,8 +372,11 @@ def chat():
 
 
 if __name__ == "__main__":
-    host = os.getenv("FLASK_HOST", "127.0.0.1")
-    port = int(os.getenv("FLASK_PORT", "5001"))
-    debug = os.getenv("FLASK_DEBUG", "True").lower() in ("true", "1", "t")
-    logger.info(f"Starting BASIM'S AI on http://{host}:{port}")
+    is_production = bool(os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production" or os.getenv("PRODUCTION"))
+    host = os.getenv("FLASK_HOST", "0.0.0.0")
+    port = int(os.getenv("PORT", os.getenv("FLASK_PORT", "5001")))
+    default_debug = "False" if is_production else "True"
+    debug = os.getenv("FLASK_DEBUG", default_debug).lower() in ("true", "1", "t")
+
+    logger.info(f"Starting BASIM'S AI on http://{host}:{port} (debug={debug}, production={is_production})")
     app.run(host=host, port=port, debug=debug)

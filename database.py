@@ -12,15 +12,29 @@ from typing import List, Optional, Dict, Any
 DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "basims_ai.db")
 
 
-def get_db_connection(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
+def get_database_path() -> str:
+    """Returns the resolved SQLite database path from DATABASE_PATH or default."""
+    path = os.getenv("DATABASE_PATH", "").strip()
+    if path:
+        return os.path.abspath(path)
+    return DEFAULT_DB_PATH
+
+
+def get_db_connection(db_path: Optional[str] = None) -> sqlite3.Connection:
     """Creates a connection to the SQLite database with Row factory."""
-    conn = sqlite3.connect(db_path)
+    resolved_path = db_path or get_database_path()
+    # Ensure parent directory exists (e.g. if mounted to persistent volume on Render)
+    parent_dir = os.path.dirname(resolved_path)
+    if parent_dir and not os.path.exists(parent_dir):
+        os.makedirs(parent_dir, exist_ok=True)
+        
+    conn = sqlite3.connect(resolved_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
-def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
+def init_db(db_path: Optional[str] = None) -> None:
     """Initializes the SQLite database tables if they do not exist."""
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
@@ -59,7 +73,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         conn.commit()
 
 
-def create_conversation(title: str = "New Chat", conv_id: Optional[str] = None, db_path: str = DEFAULT_DB_PATH) -> Dict[str, Any]:
+def create_conversation(title: str = "New Chat", conv_id: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, Any]:
     """Creates a new conversation record."""
     if not conv_id:
         conv_id = str(uuid.uuid4())
@@ -83,7 +97,7 @@ def create_conversation(title: str = "New Chat", conv_id: Optional[str] = None, 
     }
 
 
-def get_conversations(db_path: str = DEFAULT_DB_PATH) -> List[Dict[str, Any]]:
+def get_conversations(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
     """Retrieves all conversations ordered by recent activity."""
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
@@ -104,7 +118,7 @@ def get_conversations(db_path: str = DEFAULT_DB_PATH) -> List[Dict[str, Any]]:
         return [dict(row) for row in rows]
 
 
-def get_conversation(conv_id: str, db_path: str = DEFAULT_DB_PATH) -> Optional[Dict[str, Any]]:
+def get_conversation(conv_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Retrieves a single conversation and its full message history."""
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
@@ -125,7 +139,7 @@ def get_conversation(conv_id: str, db_path: str = DEFAULT_DB_PATH) -> Optional[D
         return conversation
 
 
-def update_conversation_title(conv_id: str, title: str, db_path: str = DEFAULT_DB_PATH) -> bool:
+def update_conversation_title(conv_id: str, title: str, db_path: Optional[str] = None) -> bool:
     """Updates the title of a conversation."""
     now = datetime.utcnow().isoformat() + "Z"
     with get_db_connection(db_path) as conn:
@@ -138,7 +152,7 @@ def update_conversation_title(conv_id: str, title: str, db_path: str = DEFAULT_D
         return cursor.rowcount > 0
 
 
-def touch_conversation(conv_id: str, db_path: str = DEFAULT_DB_PATH) -> None:
+def touch_conversation(conv_id: str, db_path: Optional[str] = None) -> None:
     """Updates the updated_at timestamp of a conversation."""
     now = datetime.utcnow().isoformat() + "Z"
     with get_db_connection(db_path) as conn:
@@ -147,7 +161,7 @@ def touch_conversation(conv_id: str, db_path: str = DEFAULT_DB_PATH) -> None:
         conn.commit()
 
 
-def delete_conversation(conv_id: str, db_path: str = DEFAULT_DB_PATH) -> bool:
+def delete_conversation(conv_id: str, db_path: Optional[str] = None) -> bool:
     """Deletes a conversation and all its messages (via ON DELETE CASCADE)."""
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
@@ -156,7 +170,7 @@ def delete_conversation(conv_id: str, db_path: str = DEFAULT_DB_PATH) -> bool:
         return cursor.rowcount > 0
 
 
-def add_message(conv_id: str, role: str, content: str, msg_id: Optional[str] = None, db_path: str = DEFAULT_DB_PATH) -> Dict[str, Any]:
+def add_message(conv_id: str, role: str, content: str, msg_id: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, Any]:
     """Adds a message to a conversation."""
     if not msg_id:
         msg_id = str(uuid.uuid4())
@@ -181,7 +195,7 @@ def add_message(conv_id: str, role: str, content: str, msg_id: Optional[str] = N
     }
 
 
-def get_messages(conv_id: str, limit: Optional[int] = None, db_path: str = DEFAULT_DB_PATH) -> List[Dict[str, Any]]:
+def get_messages(conv_id: str, limit: Optional[int] = None, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
     """Retrieves messages for a conversation, optionally limited to the most recent N."""
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()

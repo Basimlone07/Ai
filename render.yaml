@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: basims-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn "app:app" --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: FLASK_DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FREE_LLM_API_BASE_URL
+        sync: false
+      - key: FREE_LLM_API_KEY
+        sync: false
+      - key: FREE_LLM_MODEL
+        value: auto
+      # Uncomment if using Render Persistent Disk:
+      # - key: DATABASE_PATH
+      #   value: /var/data/basims_ai.db
+    # disks:
+    #   - name: basims-ai-data
+    #     mountPath: /var/data
+    #     sizeGB: 1

@@ -214,8 +214,13 @@ def update_env_config(base_url: str, api_key: str, model: str, system_prompt: Op
         if k not in updated_keys:
             new_lines.append(f"{k}={v}\n")
 
-    with open(env_path, "w", encoding="utf-8") as f:
-        f.writelines(new_lines)
+    # Try updating .env file if filesystem is writable (local dev)
+    try:
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.writelines(new_lines)
+    except (IOError, PermissionError, OSError):
+        # On ephemeral/read-only cloud environments like Render, persist in memory
+        pass
 
     # Update current process environment
     for k, v in keys_to_update.items():

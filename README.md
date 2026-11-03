@@ -120,6 +120,51 @@ BASIM'S AI includes a slide-out navigation drawer on smaller viewports (screens 
 
 ---
 
+## ☁️ Production Deployment on Render
+
+You can deploy BASIM'S AI to [Render](https://render.com) in minutes as a Web Service.
+
+### Step 1: Push Code to GitHub
+Ensure your repository is pushed to GitHub:
+```bash
+git push origin main
+```
+
+### Step 2: Create a Web Service on Render
+1. Log in to your [Render Dashboard](https://dashboard.render.com).
+2. Click **New +** → **Web Service**.
+3. Select your GitHub repository (`Basimlone07/Ai`).
+4. Configure the service settings:
+   - **Name**: `basims-ai`
+   - **Runtime**: `Python 3`
+   - **Branch**: `main`
+   - **Build Command**: `pip install -r requirements.txt`
+   - **Start Command**: `gunicorn "app:app" --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120`
+   - **Plan**: `Free` (or Starter for persistent storage)
+
+### Step 3: Configure Environment Variables on Render
+Under the **Environment** tab on Render, add the following variables:
+
+| Variable Name | Example / Suggested Value | Description |
+| :--- | :--- | :--- |
+| `FREE_LLM_API_BASE_URL` | `https://api.freellmapi.com/v1` *(or public tunnel)* | OpenAI-compatible gateway URL accessible from the internet |
+| `FREE_LLM_API_KEY` | `your_actual_api_key_here` | Your gateway API key |
+| `FREE_LLM_MODEL` | `auto` | Model identifier |
+| `FLASK_DEBUG` | `False` | Disables debug mode in production |
+| `SECRET_KEY` | *(Click "Generate" in Render)* | Random key for session cookie encryption |
+| `DATABASE_PATH` | *(Optional)* `/var/data/basims_ai.db` | Path to persistent storage disk if attached |
+
+> ⚠️ **IMPORTANT: Gateway Cloud Accessibility**:
+> If you are running FreeLLMAPI locally on your Mac (`http://127.0.0.1:31415/v1`), Render's cloud servers **cannot connect to `127.0.0.1`** because that loopback address refers to the cloud container, not your Mac.
+> To connect Render to your gateway:
+> - **Option A**: Use a public gateway endpoint (e.g. `https://api.freellmapi.com/v1`).
+> - **Option B**: Expose your local port 31415 via a secure tunnel (e.g. `ngrok http 31415` or Cloudflare Tunnel) and set `FREE_LLM_API_BASE_URL` to the public tunnel URL.
+
+### Step 4: Health Check
+Render will automatically monitor the service using the `/health` endpoint configured in `render.yaml`.
+
+---
+
 ## 🔒 Security Best Practices
 
 1. **No Frontend API Keys**: Credentials never pass into the client-side JavaScript bundle. All requests are routed through the secure Flask backend.
