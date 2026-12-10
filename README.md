@@ -83,7 +83,6 @@ Open `.env` in your editor and configure your NVIDIA credentials:
 # BASIM'S AI Gateway Configuration
 NVIDIA_API_KEY=your_nvidia_api_key_here
 NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
-BASIMS_AI_ACCESS_PASSWORD=
 
 # Local server settings
 FLASK_HOST=127.0.0.1
@@ -91,7 +90,7 @@ PORT=5001
 FLASK_DEBUG=True
 ```
 
-Keep `.env` local and untracked. Set `BASIMS_AI_ACCESS_PASSWORD` to a unique random value of at least 32 characters; it protects the shared workspace and conversation history. The Settings modal never accepts keys; it can test the server's configured key. Restart the local server after changing `.env`.
+Keep `.env` local and untracked. The Settings modal never accepts keys; it can test the server's configured key. Restart the local server after changing `.env`. Visitors need no account or password. Each browser receives a signed anonymous session; its conversation list is private to that session. Clearing browser cookies or rotating `SECRET_KEY` loses access to those chats, although the database records remain.
 
 ---
 
@@ -130,7 +129,6 @@ Required server configuration (never put credential values in Git):
 | `NVIDIA_API_KEY` | Server-only NVIDIA credential |
 | `NVIDIA_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
 | `SECRET_KEY` | Stable random session-signing secret, at least 32 characters |
-| `BASIMS_AI_ACCESS_PASSWORD` | Strong shared-workspace password, at least 32 characters |
 | `FLASK_DEBUG` | `False` |
 | `DATABASE_PATH` | `/tmp/basims-ai/basims_ai.db` (absolute ephemeral path) |
 | `ALLOW_DATABASE_CREATE` | `true`: explicitly allow startup to initialize a missing database |
@@ -148,7 +146,7 @@ truncated or replaced; invalid databases cause initialization to fail. Ordinary 
 open only an existing database and cannot silently recreate one after it disappears.
 Local startup retains its project-local default. No backup is restored automatically.
 
-Before deploying, agree on a separate authenticated export/restore workflow and keep
+Before deploying, agree on a separate secure export/restore workflow and keep
 independent backups. That workflow is not implemented here; periodic exports cannot
 prevent loss of changes made since the last export. Do not upload recovery files to Git.
 The `/health` endpoint checks database access, not durability or a live NVIDIA response.
@@ -210,7 +208,7 @@ copy on storage you already have. Keep the verified recovery backup unchanged.
 For locally accessible databases, use SQLite's backup API into a **new** filename,
 then independently check integrity, foreign keys and record counts. Never copy only
 the main database while WAL writes are active. Hosted automatic export/download and
-restore are not implemented: an authenticated export feature is needed before this
+restore are not implemented: a secure export feature is needed before this
 can be a practical backup routine on Render Free (which has no service shell).
 Download after important chats; any changes since the last download remain at risk.
 Restore only after approval, with the service stopped, into a new database path after
@@ -218,21 +216,20 @@ verification and a backup of the destination. Do not merge or replace recovery f
 
 ## Request protection and release limitations
 
-Login POST attempts are limited to 10 per rolling 60 seconds per worker. Authenticated
-chat, regeneration, and connection-test requests share a separate allowance of 10 per
+Chat, regeneration, and connection-test requests share an allowance of 10 per
 rolling 60 seconds per worker. Rejections return HTTP 429 and `Retry-After`, before
 provider initialization or conversation writes. Automatic title generation is part of
 the admitted chat request and may make an additional provider call.
 
 The limiter is thread-safe and stores only bounded timestamps, never client identifiers,
 credentials, or request content. It does not trust spoofable forwarded IP headers.
-With the configured two Gunicorn workers, the service can admit up to 20 login attempts
-and 20 AI requests per minute; an individual worker may reject requests sooner.
+With the configured two Gunicorn workers, the service can admit up to 20 AI
+requests per minute; an individual worker may reject requests sooner.
 Worker restarts reset these limits. This is basic abuse protection, not a durable global
-quota, concurrency limit, or DDoS defense. Anonymous attempts can exhaust the shared
-login allowance temporarily. Strong access credentials remain essential. Multiple
+quota, concurrency limit, or DDoS defense. Anonymous visitors can exhaust the shared
+AI allowance and consume NVIDIA quota. Multiple
 instances or a stronger global quota would require shared rate-limit storage; none is
-introduced here. The workspace remains shared by everyone with its access password.
+introduced here. Existing ownerless conversations are preserved but hidden from public sessions.
 
 Regeneration commits the replacement and removal of the old answer in one SQLite
 transaction. Save failures roll back the operation. Cancellation and incomplete streams

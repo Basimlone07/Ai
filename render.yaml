@@ -14,8 +14,6 @@ services:
         value: "False"
       - key: SECRET_KEY
         generateValue: true
-      - key: BASIMS_AI_ACCESS_PASSWORD
-        generateValue: true
       - key: NVIDIA_API_KEY
         sync: false
       - key: NVIDIA_MODEL

@@ -53,7 +53,7 @@ app.config["SECRET_KEY"] = _resolve_session_secret(
 )
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=180)
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
 if os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production":
     app.config["SESSION_COOKIE_SECURE"] = True
@@ -126,28 +126,15 @@ def apply_security_headers(response):
     return response
 
 
-def _configured_access_password():
-    password = os.getenv("BASIMS_AI_ACCESS_PASSWORD", "")
-    return password if len(password) >= 32 else ""
-
-
 @app.before_request
-def require_workspace_access():
-    """Protect the shared workspace and its conversation APIs with one server-side password."""
-    if request.endpoint in {"static", "health_check", "login"}:
+def prepare_visitor_session():
+    """Assign an opaque signed browser identity and protect state changes."""
+    if request.endpoint in {"static", "health_check"}:
         return None
+    session.permanent = True
+    session.setdefault("visitor_id", secrets.token_urlsafe(32))
     if app.config.get("TESTING") and app.config.get("ALLOW_UNAUTHENTICATED_TESTS"):
         return None
-
-    if not _configured_access_password():
-        if request.path.startswith("/api/"):
-            return jsonify({"success": False, "error": "Workspace access is not configured."}), 503
-        return render_template("access_unavailable.html"), 503
-
-    if not session.get("authenticated"):
-        if request.path.startswith("/api/"):
-            return jsonify({"success": False, "error": "Authentication required."}), 401
-        return redirect(url_for("login"))
 
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         expected = session.get("csrf_token", "")
@@ -157,62 +144,37 @@ def require_workspace_access():
     return None
 
 
+def _visitor_id():
+    # Legacy unit tests create ownerless fixtures; live requests never bypass ownership.
+    if app.config.get("TESTING") and app.config.get("ALLOW_UNAUTHENTICATED_TESTS"):
+        return None
+    return session["visitor_id"]
+
+
+def _owns_conversation(conv_id):
+    return database.conversation_belongs_to(conv_id, _visitor_id())
+
+
 @app.before_request
 def limit_expensive_requests():
     """Bound attempts without trusting forwarded IP headers or storing client data."""
     if request.method != "POST":
         return None
-    group = "login" if request.endpoint == "login" else (
-        "ai" if request.path in {"/api/chat", "/api/chat/regenerate", "/api/test-connection"} else None
-    )
+    group = "ai" if request.path in {"/api/chat", "/api/chat/regenerate", "/api/test-connection"} else None
     if group:
         retry_after = request_limits.check(group)
         if retry_after:
-            if group == "login":
-                response = app.make_response((render_template(
-                    "login.html", csrf_token=session.get("csrf_token", ""),
-                    error="Too many attempts. Please wait a minute and try again."
-                ), 429))
-            else:
-                response = jsonify({"success": False, "error": "Too many AI requests. Please wait a minute and try again."})
-                response.status_code = 429
+            response = jsonify({"success": False, "error": "Too many AI requests. Please wait a minute and try again."})
+            response.status_code = 429
             response.headers["Retry-After"] = str(retry_after)
             return response
     return None
 
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/login", methods=["GET"])
 def login():
-    """Authenticates the single shared workspace without storing its password in the app."""
-    password = _configured_access_password()
-    if not password:
-        return render_template("access_unavailable.html"), 503
-    if session.get("authenticated") and request.method == "GET":
-        return redirect(url_for("index"))
-    if request.method == "GET":
-        token = session.setdefault("csrf_token", secrets.token_urlsafe(32))
-        return render_template("login.html", csrf_token=token)
-
-    expected = session.get("csrf_token", "")
-    supplied = request.form.get("csrf_token", "")
-    if not expected or not supplied or not secrets.compare_digest(expected, supplied):
-        return render_template("login.html", csrf_token=expected, error="Refresh this page and try again."), 403
-
-    submitted = request.form.get("password", "")
-    if not secrets.compare_digest(submitted.encode("utf-8"), password.encode("utf-8")):
-        return render_template("login.html", csrf_token=expected, error="The access password was not accepted."), 401
-
-    session.clear()
-    session.permanent = True
-    session["authenticated"] = True
-    session["csrf_token"] = secrets.token_urlsafe(32)
+    """Redirect old login bookmarks to the public application."""
     return redirect(url_for("index"))
-
-
-@app.route("/logout", methods=["POST"])
-def logout():
-    session.clear()
-    return redirect(url_for("login"))
 
 
 @app.route("/health", methods=["GET"])
@@ -312,11 +274,11 @@ def test_connection():
 def list_conversations():
     """Returns a list of all conversations ordered by recent activity."""
     try:
-        conversations = database.get_conversations()
+        conversations = database.get_conversations(owner_id=_visitor_id())
         return jsonify({"success": True, "conversations": conversations})
     except Exception as err:
-        logger.error(f"Error fetching conversations: {err}")
-        return jsonify({"success": False, "error": str(err)}), 500
+        logger.error("Conversation list failed (error_type=%s).", type(err).__name__)
+        return jsonify({"success": False, "error": "Could not load conversations."}), 500
 
 
 @app.route("/api/conversations", methods=["POST"])
@@ -327,24 +289,24 @@ def new_conversation():
         return jsonify({"success": False, "error": "Request body must be a JSON object."}), 400
     title = (data.get("title") or "New Chat").strip()
     try:
-        conv = database.create_conversation(title=title)
+        conv = database.create_conversation(title=title, owner_id=_visitor_id())
         return jsonify({"success": True, "conversation": conv}), 201
     except Exception as err:
-        logger.error(f"Error creating conversation: {err}")
-        return jsonify({"success": False, "error": str(err)}), 500
+        logger.error("Conversation creation failed (error_type=%s).", type(err).__name__)
+        return jsonify({"success": False, "error": "Could not create conversation."}), 500
 
 
 @app.route("/api/conversations/<conv_id>", methods=["GET"])
 def get_conversation_details(conv_id: str):
     """Retrieves full message history for a conversation."""
     try:
-        conv = database.get_conversation(conv_id)
+        conv = database.get_conversation(conv_id, owner_id=_visitor_id())
         if not conv:
             return jsonify({"success": False, "error": "Conversation not found"}), 404
         return jsonify({"success": True, "conversation": conv})
     except Exception as err:
-        logger.error(f"Error fetching conversation {conv_id}: {err}")
-        return jsonify({"success": False, "error": str(err)}), 500
+        logger.error("Conversation read failed (error_type=%s).", type(err).__name__)
+        return jsonify({"success": False, "error": "Could not load conversation."}), 500
 
 
 @app.route("/api/conversations/<conv_id>", methods=["PATCH"])
@@ -358,26 +320,30 @@ def rename_conversation(conv_id: str):
         return jsonify({"success": False, "error": "Title cannot be empty"}), 400
 
     try:
+        if not _owns_conversation(conv_id):
+            return jsonify({"success": False, "error": "Conversation not found"}), 404
         success = database.update_conversation_title(conv_id, title)
         if not success:
             return jsonify({"success": False, "error": "Conversation not found"}), 404
         return jsonify({"success": True, "title": title})
     except Exception as err:
-        logger.error(f"Error renaming conversation {conv_id}: {err}")
-        return jsonify({"success": False, "error": str(err)}), 500
+        logger.error("Conversation rename failed (error_type=%s).", type(err).__name__)
+        return jsonify({"success": False, "error": "Could not rename conversation."}), 500
 
 
 @app.route("/api/conversations/<conv_id>", methods=["DELETE"])
 def delete_conversation_route(conv_id: str):
     """Deletes a conversation and its messages."""
     try:
+        if not _owns_conversation(conv_id):
+            return jsonify({"success": False, "error": "Conversation not found"}), 404
         success = database.delete_conversation(conv_id)
         if not success:
             return jsonify({"success": False, "error": "Conversation not found"}), 404
         return jsonify({"success": True, "message": "Conversation deleted"})
     except Exception as err:
-        logger.error(f"Error deleting conversation {conv_id}: {err}")
-        return jsonify({"success": False, "error": str(err)}), 500
+        logger.error("Conversation deletion failed (error_type=%s).", type(err).__name__)
+        return jsonify({"success": False, "error": "Could not delete conversation."}), 500
 
 
 @app.route("/api/messages/<msg_id>", methods=["DELETE"])
@@ -389,6 +355,8 @@ def delete_message_route(msg_id: str):
             return jsonify({"success": False, "error": "Message not found"}), 404
 
         conv_id = msg["conversation_id"]
+        if not _owns_conversation(conv_id):
+            return jsonify({"success": False, "error": "Message not found"}), 404
         success = database.delete_message(msg_id)
         if not success:
             return jsonify({"success": False, "error": "Failed to delete message"}), 500
@@ -400,8 +368,8 @@ def delete_message_route(msg_id: str):
             "message_id": msg_id
         })
     except Exception as err:
-        logger.error(f"Error deleting message {msg_id}: {err}")
-        return jsonify({"success": False, "error": str(err)}), 500
+        logger.error("Message deletion failed (error_type=%s).", type(err).__name__)
+        return jsonify({"success": False, "error": "Could not delete message."}), 500
 
 
 # =====================================================================
@@ -439,15 +407,13 @@ def chat():
     is_new_conversation = False
     if not conv_id:
         title = ai_service.generate_title_from_prompt(user_prompt)
-        conv = database.create_conversation(title=title)
+        conv = database.create_conversation(title=title, owner_id=_visitor_id())
         conv_id = conv["id"]
         is_new_conversation = True
     else:
-        existing = database.get_conversation(conv_id)
+        existing = database.get_conversation(conv_id, owner_id=_visitor_id())
         if not existing:
-            title = ai_service.generate_title_from_prompt(user_prompt)
-            conv = database.create_conversation(title=title, conv_id=conv_id)
-            is_new_conversation = True
+            return jsonify({"success": False, "error": "Conversation not found"}), 404
         else:
             # If conversation exists and has no messages, update title based on first prompt
             if existing.get("message_count", 0) == 0:
@@ -501,7 +467,7 @@ def chat():
                     completed_response_saved = True
 
                     # Fetch fresh conversation title
-                    conv_info = database.get_conversation(conv_id)
+                    conv_info = database.get_conversation(conv_id, owner_id=_visitor_id())
                     current_title = conv_info["title"] if conv_info else "Conversation"
 
                     done_event = {
@@ -559,7 +525,7 @@ def chat():
         try:
             full_reply = provider.generate(formatted_payload_messages)
             asst_msg = database.add_message(conv_id, "assistant", full_reply)
-            conv_info = database.get_conversation(conv_id)
+            conv_info = database.get_conversation(conv_id, owner_id=_visitor_id())
             current_title = conv_info["title"] if conv_info else "Conversation"
 
             return jsonify({
@@ -600,7 +566,7 @@ def regenerate():
     if not conv_id:
         return jsonify({"success": False, "error": "Conversation ID is required for regeneration."}), 400
 
-    conv = database.get_conversation(conv_id)
+    conv = database.get_conversation(conv_id, owner_id=_visitor_id())
     if not conv or not conv.get("messages"):
         return jsonify({"success": False, "error": "No messages found in conversation to regenerate."}), 404
 
@@ -660,7 +626,7 @@ def regenerate():
                 full_reply = "".join(accumulated_chunks)
                 if full_reply.strip():
                     asst_msg = database.replace_assistant_message(conv_id, prior_asst_msg_id, full_reply)
-                    conv_info = database.get_conversation(conv_id)
+                    conv_info = database.get_conversation(conv_id, owner_id=_visitor_id())
                     current_title = conv_info["title"] if conv_info else "Conversation"
 
                     event_count += 1

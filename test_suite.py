@@ -37,7 +37,7 @@ class TestBasimsAI(unittest.TestCase):
                 for identifier, date in (("old", "2026-01-01T00:00:00Z"),
                                          ("recent", "2026-12-09T00:00:00Z"),
                                          ("invalid", "unknown")):
-                    conn.execute("INSERT INTO conversations VALUES (?, ?, ?, ?)",
+                    conn.execute("INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
                                  (identifier, "Synthetic", date, date))
                 conn.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?)",
                              ("message", "old", "user", "Synthetic", "2026-01-01"))
@@ -136,17 +136,15 @@ class TestBasimsAI(unittest.TestCase):
                 self.assertNotIn("SYNTHETIC_PRIVATE_UPSTREAM_BODY", " ".join(logs.output))
                 self.assertTrue(all(record.exc_info is None for record in logs.records))
 
-    def test_request_limits_cover_login_and_all_ai_routes(self):
+    def test_request_limits_cover_all_ai_routes(self):
         from rate_limit import RequestLimits
-        with patch.object(flask_app_module, "request_limits", RequestLimits(login_limit=1, ai_limit=1)):
-            response = self.client.post("/login", data={})
-            response = self.client.post("/login", data={})
-            self.assertEqual(response.status_code, 429)
-            self.assertIn("Retry-After", response.headers)
+        with patch.object(flask_app_module, "request_limits", RequestLimits(ai_limit=1)):
             with patch("provider_service.get_provider") as provider:
                 self.client.post("/api/chat", json={})
                 for path in ("/api/chat", "/api/chat/regenerate", "/api/test-connection"):
-                    self.assertEqual(self.client.post(path, json={}).status_code, 429)
+                    response = self.client.post(path, json={})
+                    self.assertEqual(response.status_code, 429)
+                    self.assertIn("Retry-After", response.headers)
                 provider.assert_not_called()
 
     def test_request_limits_expire_and_are_thread_safe(self):
@@ -198,22 +196,14 @@ class TestBasimsAI(unittest.TestCase):
                 database.init_db(str(path))
             self.assertEqual(path.read_bytes(), original)
 
-    def test_all_private_api_routes_require_authentication_and_csrf(self):
+    def test_public_api_mutations_require_csrf(self):
         app = flask_app_module.app
-        with patch.dict(app.config, {"ALLOW_UNAUTHENTICATED_TESTS": False}), patch.dict(os.environ, {
-            "BASIMS_AI_ACCESS_PASSWORD": "test-only-workspace-password-32-chars"
-        }):
+        with patch.dict(app.config, {"ALLOW_UNAUTHENTICATED_TESTS": False}):
             client = app.test_client()
             routes = [rule for rule in app.url_map.iter_rules() if rule.rule.startswith("/api/")]
             self.assertTrue(routes)
-            for rule in routes:
-                url = rule.rule.replace("<conv_id>", "test-id").replace("<msg_id>", "test-id")
-                for method in rule.methods - {"OPTIONS", "HEAD"}:
-                    with self.subTest(url=url, method=method, access="anonymous"):
-                        self.assertEqual(client.open(url, method=method, json={}).status_code, 401)
-            with client.session_transaction() as session:
-                session["authenticated"] = True
-                session["csrf_token"] = "test-only-token"
+            self.assertEqual(client.get("/").status_code, 200)
+            self.assertEqual(client.get("/api/conversations").status_code, 200)
             for rule in routes:
                 url = rule.rule.replace("<conv_id>", "test-id").replace("<msg_id>", "test-id")
                 for method in rule.methods - {"GET", "HEAD", "OPTIONS"}:
@@ -229,31 +219,60 @@ class TestBasimsAI(unittest.TestCase):
         self.assertEqual(data["database"], "connected")
         self.assertTrue(data["ai_gateway_configured"])
 
-    def test_workspace_password_gate_and_csrf(self):
-        password = "test-only-workspace-password-32-chars"
-        flask_app_module.app.config["ALLOW_UNAUTHENTICATED_TESTS"] = False
-        with patch.dict(os.environ, {"BASIMS_AI_ACCESS_PASSWORD": password}):
-            try:
-                self.assertEqual(self.client.get("/api/conversations").status_code, 401)
-                self.assertEqual(self.client.get("/").status_code, 302)
+    def test_public_visitors_have_isolated_history_and_legacy_rows_stay_hidden(self):
+        import re
+        legacy = database.create_conversation("Legacy private")
+        database.add_message(legacy["id"], "user", "Private fixture")
+        with patch.dict(flask_app_module.app.config, {"ALLOW_UNAUTHENTICATED_TESTS": False}):
+            a = flask_app_module.app.test_client()
+            b = flask_app_module.app.test_client()
+            page = a.get("/")
+            self.assertEqual(page.status_code, 200)
+            self.assertEqual(a.get("/login").status_code, 302)
+            csrf_a = re.search(r'data-csrf-token="([^"]+)"', page.get_data(as_text=True)).group(1)
+            csrf_b = re.search(r'data-csrf-token="([^"]+)"', b.get("/").get_data(as_text=True)).group(1)
+            self.assertEqual(a.post("/api/conversations", json={"title": "blocked"}).status_code, 403)
+            created = a.post("/api/conversations", json={"title": "A"}, headers={"X-CSRF-Token": csrf_a})
+            self.assertEqual(created.status_code, 201)
+            conv_id = created.get_json()["conversation"]["id"]
+            self.assertEqual([c["id"] for c in a.get("/api/conversations").get_json()["conversations"]], [conv_id])
+            self.assertEqual(b.get("/api/conversations").get_json()["conversations"], [])
+            self.assertEqual(b.get(f"/api/conversations/{conv_id}").status_code, 404)
+            self.assertEqual(b.get(f"/api/conversations/{legacy['id']}").status_code, 404)
+            headers_b = {"X-CSRF-Token": csrf_b}
+            self.assertEqual(b.patch(f"/api/conversations/{conv_id}", json={"title": "stolen"}, headers=headers_b).status_code, 404)
+            self.assertEqual(b.delete(f"/api/conversations/{conv_id}", headers=headers_b).status_code, 404)
+            self.assertEqual(b.post("/api/chat", json={"conversation_id": conv_id, "message": "hi"}, headers=headers_b).status_code, 404)
+            self.assertEqual(b.post("/api/chat/regenerate", json={"conversation_id": conv_id}, headers=headers_b).status_code, 404)
+            self.assertIsNotNone(database.get_conversation(legacy["id"]))
+            self.assertEqual(a.get(f"/api/conversations/{conv_id}").status_code, 200)
 
-                login_page = self.client.get("/login")
-                self.assertEqual(login_page.status_code, 200)
-                import re
-                token = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data).group(1).decode()
-                login = self.client.post("/login", data={"csrf_token": token, "password": password})
-                self.assertEqual(login.status_code, 302)
-                self.assertEqual(self.client.get("/").status_code, 200)
-
-                self.assertEqual(self.client.post("/api/conversations", json={"title": "blocked"}).status_code, 403)
-                page = self.client.get("/").get_data(as_text=True)
-                csrf = re.search(r'data-csrf-token="([^"]+)"', page).group(1)
-                created = self.client.post("/api/conversations", json={"title": "authorized"}, headers={"X-CSRF-Token": csrf})
-                self.assertEqual(created.status_code, 201)
-                self.assertEqual(self.client.post("/logout", data={"csrf_token": csrf}).status_code, 302)
-                self.assertEqual(self.client.get("/api/conversations").status_code, 401)
-            finally:
-                flask_app_module.app.config["ALLOW_UNAUTHENTICATED_TESTS"] = True
+    def test_public_chat_stream_and_message_access_end_with_session(self):
+        import re
+        with patch.dict(flask_app_module.app.config, {"ALLOW_UNAUTHENTICATED_TESTS": False}):
+            a = flask_app_module.app.test_client()
+            b = flask_app_module.app.test_client()
+            csrf_a = re.search(r'data-csrf-token="([^"]+)"', a.get("/").get_data(as_text=True)).group(1)
+            csrf_b = re.search(r'data-csrf-token="([^"]+)"', b.get("/").get_data(as_text=True)).group(1)
+            headers_a = {"X-CSRF-Token": csrf_a}
+            created = a.post("/api/conversations", json={"title": "A"}, headers=headers_a).get_json()["conversation"]
+            conv_id = created["id"]
+            with patch("provider_service.get_provider") as provider:
+                provider.return_value.generate.return_value = "reply"
+                provider.return_value.stream.return_value = iter(["streamed ", "reply"])
+                answer = a.post("/api/chat", json={"conversation_id": conv_id, "message": "hi", "stream": False}, headers=headers_a)
+                self.assertEqual(answer.status_code, 200)
+                msg_id = answer.get_json()["message"]["id"]
+                stream = a.post("/api/chat", json={"conversation_id": conv_id, "message": "again", "stream": True}, headers=headers_a)
+                self.assertEqual(stream.status_code, 200)
+                self.assertIn('"type": "done"', stream.get_data(as_text=True))
+                stream.close()
+            self.assertEqual(b.delete(f"/api/messages/{msg_id}", headers={"X-CSRF-Token": csrf_b}).status_code, 404)
+            self.assertEqual(b.get(f"/api/conversations/{conv_id}").status_code, 404)
+            with a.session_transaction() as visitor_session:
+                visitor_session.clear()  # Simulate session expiry or cleared browser cookies.
+            self.assertEqual(a.get(f"/api/conversations/{conv_id}").status_code, 404)
+            self.assertIsNotNone(database.get_conversation(conv_id))
 
     def test_public_config_does_not_return_system_prompt(self):
         response = self.client.get("/api/config")

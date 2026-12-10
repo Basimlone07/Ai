@@ -90,13 +90,6 @@
                         <i data-lucide="info"></i>
                         <span>About BASIM'S AI</span>
                     </button>
-                <form class="logout-form" action="{{ url_for('logout') }}" method="post">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <button type="submit" class="footer-btn logout-btn">
-                        <i data-lucide="log-out" aria-hidden="true"></i>
-                        <span>Sign out</span>
-                    </button>
-                </form>
                 <div class="user-profile-badge">
                     <div class="avatar-sm">B</div>
                     <div class="user-info">

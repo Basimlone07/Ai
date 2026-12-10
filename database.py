@@ -146,10 +146,16 @@ def init_db(db_path: Optional[str] = None) -> None:
             CREATE INDEX IF NOT EXISTS idx_conversations_updated_at 
             ON conversations(updated_at DESC);
         """)
+        # Serialize additive migration across Gunicorn workers.
+        cursor.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in cursor.execute("PRAGMA table_info(conversations)")}
+        if "owner_id" not in columns:
+            cursor.execute("ALTER TABLE conversations ADD COLUMN owner_id TEXT")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_conversations_owner_updated ON conversations(owner_id, updated_at DESC)")
         conn.commit()
 
 
-def create_conversation(title: str = "New Chat", conv_id: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, Any]:
+def create_conversation(title: str = "New Chat", conv_id: Optional[str] = None, db_path: Optional[str] = None, owner_id: Optional[str] = None) -> Dict[str, Any]:
     """Creates a new conversation record."""
     if not conv_id:
         conv_id = str(uuid.uuid4())
@@ -159,8 +165,8 @@ def create_conversation(title: str = "New Chat", conv_id: Optional[str] = None, 
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (conv_id, title.strip() or "New Chat", now, now)
+            "INSERT INTO conversations (id, title, created_at, updated_at, owner_id) VALUES (?, ?, ?, ?, ?)",
+            (conv_id, title.strip() or "New Chat", now, now, owner_id)
         )
         conn.commit()
     
@@ -173,7 +179,7 @@ def create_conversation(title: str = "New Chat", conv_id: Optional[str] = None, 
     }
 
 
-def get_conversations(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+def get_conversations(db_path: Optional[str] = None, owner_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Retrieves all conversations ordered by recent activity."""
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
@@ -187,18 +193,19 @@ def get_conversations(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
                 (SELECT content FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC LIMIT 1) AS last_message
             FROM conversations c
             LEFT JOIN messages m ON c.id = m.conversation_id
+            WHERE (? IS NULL OR c.owner_id = ?)
             GROUP BY c.id
             ORDER BY c.updated_at DESC
-        """)
+        """, (owner_id, owner_id))
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
 
 
-def get_conversation(conv_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def get_conversation(conv_id: str, db_path: Optional[str] = None, owner_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Retrieves a single conversation and its full message history."""
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?", (conv_id,))
+        cursor.execute("SELECT id, title, created_at, updated_at FROM conversations WHERE id = ? AND (? IS NULL OR owner_id = ?)", (conv_id, owner_id, owner_id))
         conv_row = cursor.fetchone()
         if not conv_row:
             return None
@@ -213,6 +220,15 @@ def get_conversation(conv_id: str, db_path: Optional[str] = None) -> Optional[Di
         conversation["messages"] = messages
         conversation["message_count"] = len(messages)
         return conversation
+
+
+def conversation_belongs_to(conv_id: str, owner_id: Optional[str], db_path: Optional[str] = None) -> bool:
+    """Check ownership without loading private message contents."""
+    with get_db_connection(db_path) as conn:
+        return conn.execute(
+            "SELECT 1 FROM conversations WHERE id = ? AND (? IS NULL OR owner_id = ?)",
+            (conv_id, owner_id, owner_id),
+        ).fetchone() is not None
 
 
 def update_conversation_title(conv_id: str, title: str, db_path: Optional[str] = None) -> bool:
