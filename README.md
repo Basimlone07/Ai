@@ -1,6 +1,6 @@
 # BASIM'S AI 🚀
 
-A modern, production-minded AI conversational web application inspired by the simplicity and aesthetics of ChatGPT. Built with a clean Flask backend, vanilla HTML5/CSS3/JavaScript frontend, and SQLite persistence. Integrates seamlessly with FreeLLMAPI or any OpenAI-compatible Chat Completions API gateway.
+A modern AI conversational web application built with Flask, vanilla HTML/CSS/JavaScript, SQLite, and NVIDIA NIM.
 
 ---
 
@@ -14,7 +14,7 @@ A modern, production-minded AI conversational web application inspired by the si
 - **One-Click Message Copying**: Easily copy complete AI responses to your clipboard.
 - **SQLite Database Persistence**: Stores conversations, titles, timestamps, and message history locally in `basims_ai.db`.
 - **Conversation Management**: Create new chats, rename titles, search previous conversations, and delete chats with confirmation protection.
-- **In-App Gateway Settings & Live Tester**: Configure your FreeLLMAPI Gateway endpoint, API Key, and Model directly through the in-app modal or via `.env`. Includes a live connectivity test button.
+- **Environment-Managed NVIDIA NIM Settings & Live Tester**: Configure credentials securely in the server environment. The in-app modal reports configuration status and tests connectivity without accepting or exposing credentials.
 - **Zero Heavy JS Frameworks**: 100% Vanilla JavaScript, HTML5, and CSS3 for ultra-fast load times and zero build steps.
 
 ---
@@ -25,7 +25,8 @@ A modern, production-minded AI conversational web application inspired by the si
 basims-ai/
 ├── app.py              # Main Flask application & API routes (REST + SSE streaming)
 ├── database.py         # SQLite connection manager & CRUD queries
-├── ai_service.py       # OpenAI-compatible Chat Completions client & streaming generator
+├── ai_service.py       # Shared AI configuration and conversation helpers
+├── provider_service.py # NVIDIA NIM adapter using the OpenAI SDK
 ├── requirements.txt    # Python package dependencies
 ├── .env.example        # Template for environment configuration
 ├── .gitignore          # Git exclusion rules for secrets and virtualenvs
@@ -46,6 +47,7 @@ basims-ai/
 ### 1. Prerequisites
 - Python 3.9+ (Python 3.10+ recommended)
 - `pip` package manager
+- NVIDIA NIM API key from the NVIDIA API catalog
 
 ### 2. Clone or Navigate to the Project Directory
 ```bash
@@ -69,34 +71,27 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 5. Configure Your FreeLLMAPI Gateway
+### 5. Configure NVIDIA NIM
 
 Copy the example environment file to `.env`:
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` in your editor and configure your gateway credentials:
+Open `.env` in your editor and configure your NVIDIA credentials:
 ```ini
 # BASIM'S AI Gateway Configuration
-FREE_LLM_API_BASE_URL=https://api.freellmapi.com/v1
-FREE_LLM_API_KEY=your_actual_freellmapi_key_here
-FREE_LLM_MODEL=gpt-4o-mini
+NVIDIA_API_KEY=your_nvidia_api_key_here
+NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+BASIMS_AI_ACCESS_PASSWORD=
 
-# Server Settings
+# Local server settings
 FLASK_HOST=127.0.0.1
-FLASK_PORT=5001
+PORT=5001
 FLASK_DEBUG=True
 ```
 
-> **Note**: You can also configure or update these credentials at any time without restarting the server by clicking the **Settings** gear icon in the web UI!
-
-#### Supported Gateway Formats:
-The backend automatically standardizes your Base URL. You can supply:
-- `https://api.freellmapi.com/v1`
-- `https://api.freellmapi.com`
-- `https://api.openai.com/v1`
-- Or any OpenAI-compatible reverse proxy or local Ollama/vLLM server (e.g. `http://localhost:11434/v1`).
+Keep `.env` local and untracked. Set `BASIMS_AI_ACCESS_PASSWORD` to a unique random value of at least 32 characters; it protects the shared workspace and conversation history. The Settings modal never accepts keys; it can test the server's configured key. Restart the local server after changing `.env`.
 
 ---
 
@@ -120,48 +115,43 @@ BASIM'S AI includes a slide-out navigation drawer on smaller viewports (screens 
 
 ---
 
-## ☁️ Production Deployment on Render
+## ☁️ Render Free deployment
 
-You can deploy BASIM'S AI to [Render](https://render.com) in minutes as a Web Service.
+Use the existing Render service; do not create a replacement service or upgrade its plan.
+The blueprint uses `plan: free`, no persistent disk, and the existing Gunicorn startup command.
+Its build command installs frontend dependencies, builds Vite assets, and installs Python requirements.
+Changes to this file do not update an existing service's Dashboard environment automatically.
+Review any stale Dashboard overrides before a separately approved deployment.
 
-### Step 1: Push Code to GitHub
-Ensure your repository is pushed to GitHub:
-```bash
-git push origin main
-```
+Required server configuration (never put credential values in Git):
 
-### Step 2: Create a Web Service on Render
-1. Log in to your [Render Dashboard](https://dashboard.render.com).
-2. Click **New +** → **Web Service**.
-3. Select your GitHub repository (`Basimlone07/Ai`).
-4. Configure the service settings:
-   - **Name**: `basims-ai`
-   - **Runtime**: `Python 3`
-   - **Branch**: `main`
-   - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**: `gunicorn "app:app" --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120`
-   - **Plan**: `Free` (or Starter for persistent storage)
+| Variable | Purpose |
+| :--- | :--- |
+| `NVIDIA_API_KEY` | Server-only NVIDIA credential |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
+| `SECRET_KEY` | Stable random session-signing secret, at least 32 characters |
+| `BASIMS_AI_ACCESS_PASSWORD` | Strong shared-workspace password, at least 32 characters |
+| `FLASK_DEBUG` | `False` |
+| `DATABASE_PATH` | `/tmp/basims-ai/basims_ai.db` (absolute ephemeral path) |
+| `ALLOW_DATABASE_CREATE` | `true`: explicitly allow startup to initialize a missing database |
+| `MIGRATE_LEGACY_DATABASE` | `false`: do not copy local recovery data automatically |
 
-### Step 3: Configure Environment Variables on Render
-Under the **Environment** tab on Render, add the following variables:
+**Hosted history is not persistent.** Render Free loses filesystem changes on restart,
+redeployment, and idle shutdown. A fresh instance starts with empty history; it does not
+recover conversations from the previous instance. See https://render.com/docs/free.
+Keep the original local database and verified recovery backup offline and out of Git.
+Do not treat this deployment as the only copy of important conversations.
 
-| Variable Name | Example / Suggested Value | Description |
-| :--- | :--- | :--- |
-| `FREE_LLM_API_BASE_URL` | `https://api.freellmapi.com/v1` *(or public tunnel)* | OpenAI-compatible gateway URL accessible from the internet |
-| `FREE_LLM_API_KEY` | `your_actual_api_key_here` | Your gateway API key |
-| `FREE_LLM_MODEL` | `auto` | Model identifier |
-| `FLASK_DEBUG` | `False` | Disables debug mode in production |
-| `SECRET_KEY` | *(Click "Generate" in Render)* | Random key for session cookie encryption |
-| `DATABASE_PATH` | *(Optional)* `/var/data/basims_ai.db` | Path to persistent storage disk if attached |
+Production startup rejects missing/relative `DATABASE_PATH`. Creation requires explicit
+opt-in and logs the resolved path and empty initialization. Existing files are never
+truncated or replaced; invalid databases cause initialization to fail. Ordinary requests
+open only an existing database and cannot silently recreate one after it disappears.
+Local startup retains its project-local default. No backup is restored automatically.
 
-> ⚠️ **IMPORTANT: Gateway Cloud Accessibility**:
-> If you are running FreeLLMAPI locally on your Mac (`http://127.0.0.1:31415/v1`), Render's cloud servers **cannot connect to `127.0.0.1`** because that loopback address refers to the cloud container, not your Mac.
-> To connect Render to your gateway:
-> - **Option A**: Use a public gateway endpoint (e.g. `https://api.freellmapi.com/v1`).
-> - **Option B**: Expose your local port 31415 via a secure tunnel (e.g. `ngrok http 31415` or Cloudflare Tunnel) and set `FREE_LLM_API_BASE_URL` to the public tunnel URL.
-
-### Step 4: Health Check
-Render will automatically monitor the service using the `/health` endpoint configured in `render.yaml`.
+Before deploying, agree on a separate authenticated export/restore workflow and keep
+independent backups. That workflow is not implemented here; periodic exports cannot
+prevent loss of changes made since the last export. Do not upload recovery files to Git.
+The `/health` endpoint checks database access, not durability or a live NVIDIA response.
 
 ---
 
@@ -171,3 +161,81 @@ Render will automatically monitor the service using the `/health` endpoint confi
 2. **Environment Variable Protection**: Keys and SQLite databases are excluded via `.gitignore`.
 3. **HTML Sanitization**: All AI-rendered Markdown passes through DOMPurify before injection into the DOM to prevent Cross-Site Scripting (XSS).
 4. **Parameterized SQL Queries**: All SQLite queries use parameter binding (`?`) to prevent SQL injection.
+
+---
+
+## 🧪 Testing
+
+### Test NVIDIA NIM Connectivity
+1. Set `NVIDIA_API_KEY` and `NVIDIA_MODEL` in the local `.env` or Render's Environment settings.
+2. Restart the application after changing the environment.
+3. Click the **Settings** gear icon and choose **Test NVIDIA Connection**. The request uses the server's configured credential; the browser never receives it.
+
+Production configuration is read from environment variables and is not written to `.env` or process memory by web requests. On Render, edit values in the service's **Environment** settings and redeploy/restart. Never put API keys into source control or browser fields.
+
+
+## AI providers
+
+BASIM'S AI uses NVIDIA NIM as its sole AI provider. Chat, conversation history, and SSE streaming are handled by the existing Flask application; credentials remain server-side.
+
+For NVIDIA NIM, set `NVIDIA_API_KEY` and `NVIDIA_MODEL` in the ignored local `.env` file or the hosting environment, then restart the app. The default catalog model is `nvidia/nemotron-3.5-lightning-30b-a3b`; set another NVIDIA catalog model through `NVIDIA_MODEL` if desired. NVIDIA NIM uses the OpenAI-compatible hosted API at `https://integrate.api.nvidia.com/v1`.
+
+## Frontend assets
+
+The PromptBar, ThoughtLine, and LineSidebar React islands are built into Flask's static directory with Vite. Install the pinned frontend dependencies with `npm install`, then run `npm run build` before starting Flask. Render runs these same steps in its build command. Flask reads Vite's manifest to include the hashed JavaScript and CSS assets.
+
+## Lightweight SQLite retention and backups
+
+SQLite stores text messages and conversation metadata, not uploaded media. Existing
+history/message indexes, WAL, foreign keys and bounded lock waits remain enabled.
+The retention policy is **preview-only**, based on conversation `updated_at`, default
+30 days. No startup task or request deletes old conversations. Automatic deletion
+requires separate approval; this preview does not enforce a storage cap.
+
+Run `.venv/bin/python storage_report.py --database /absolute/path/to/a/copy.db`.
+Use `--retention-days 30` or the optional `CONVERSATION_RETENTION_DAYS` environment
+variable to configure the window. The tool never loads `.env`, returns only counts
+and file sizes, and fails instead of creating a missing database. Invalid dates are
+reported separately and are not considered expired. Use a disposable copy for reports
+if even SQLite's possible read-only WAL/shared-memory coordination is undesirable.
+
+Render Free uses `/tmp/basims-ai/basims_ai.db`; there is no persistent disk. A 30-day
+retention preference cannot guarantee even 30 days of hosted history. Restarts,
+redeployments and idle shutdowns can lose it. WAL is not a backup. Deleting rows
+normally frees reusable SQLite pages rather than shrinking the file; no VACUUM or
+destructive cleanup is scheduled.
+
+The genuinely free backup destination is your own computer, with an optional second
+copy on storage you already have. Keep the verified recovery backup unchanged.
+For locally accessible databases, use SQLite's backup API into a **new** filename,
+then independently check integrity, foreign keys and record counts. Never copy only
+the main database while WAL writes are active. Hosted automatic export/download and
+restore are not implemented: an authenticated export feature is needed before this
+can be a practical backup routine on Render Free (which has no service shell).
+Download after important chats; any changes since the last download remain at risk.
+Restore only after approval, with the service stopped, into a new database path after
+verification and a backup of the destination. Do not merge or replace recovery files.
+
+## Request protection and release limitations
+
+Login POST attempts are limited to 10 per rolling 60 seconds per worker. Authenticated
+chat, regeneration, and connection-test requests share a separate allowance of 10 per
+rolling 60 seconds per worker. Rejections return HTTP 429 and `Retry-After`, before
+provider initialization or conversation writes. Automatic title generation is part of
+the admitted chat request and may make an additional provider call.
+
+The limiter is thread-safe and stores only bounded timestamps, never client identifiers,
+credentials, or request content. It does not trust spoofable forwarded IP headers.
+With the configured two Gunicorn workers, the service can admit up to 20 login attempts
+and 20 AI requests per minute; an individual worker may reject requests sooner.
+Worker restarts reset these limits. This is basic abuse protection, not a durable global
+quota, concurrency limit, or DDoS defense. Anonymous attempts can exhaust the shared
+login allowance temporarily. Strong access credentials remain essential. Multiple
+instances or a stronger global quota would require shared rate-limit storage; none is
+introduced here. The workspace remains shared by everyone with its access password.
+
+Regeneration commits the replacement and removal of the old answer in one SQLite
+transaction. Save failures roll back the operation. Cancellation and incomplete streams
+restore the displayed old response; frontend success requires an explicit SSE done event.
+Upstream failures are logged using exception types/categories, without exception bodies
+or chained tracebacks. No new environment variables are needed for these protections.

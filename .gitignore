@@ -39,3 +39,17 @@ ehthumbs.db
 *.swp
 *.swo
 *~
+.backup_checkpoint/
+node_modules/
+static/react-build/
+
+# SQLite sidecars and private recovery material
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+recovery_backups/

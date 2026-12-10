@@ -2,8 +2,9 @@ services:
   - type: web
     name: basims-ai
     runtime: python
+    # Free hosting: SQLite history is ephemeral, not persistent.
     plan: free
-    buildCommand: pip install -r requirements.txt
+    buildCommand: npm install --no-audit --no-fund && npm run build && pip install -r requirements.txt
     startCommand: gunicorn "app:app" --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120
     healthCheckPath: /health
     envVars:
@@ -13,16 +14,15 @@ services:
         value: "False"
       - key: SECRET_KEY
         generateValue: true
-      - key: FREE_LLM_API_BASE_URL
+      - key: BASIMS_AI_ACCESS_PASSWORD
+        generateValue: true
+      - key: NVIDIA_API_KEY
         sync: false
-      - key: FREE_LLM_API_KEY
-        sync: false
-      - key: FREE_LLM_MODEL
-        value: auto
-      # Uncomment if using Render Persistent Disk:
-      # - key: DATABASE_PATH
-      #   value: /var/data/basims_ai.db
-    # disks:
-    #   - name: basims-ai-data
-    #     mountPath: /var/data
-    #     sizeGB: 1
+      - key: NVIDIA_MODEL
+        value: nvidia/nemotron-3.5-lightning-30b-a3b
+      - key: DATABASE_PATH
+        value: /tmp/basims-ai/basims_ai.db
+      - key: MIGRATE_LEGACY_DATABASE
+        value: "false"
+      - key: ALLOW_DATABASE_CREATE
+        value: "true"
